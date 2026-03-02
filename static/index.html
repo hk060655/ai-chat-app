@@ -64,19 +64,35 @@
     #history::-webkit-scrollbar { width: 4px; }
     #history::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 4px; }
 
+    /* ── Sidebar items with summary ── */
     .history-item {
       padding: 9px 12px;
       border-radius: 8px;
       cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .history-item:hover { background: rgba(255,255,255,0.07); }
+    .history-item.active { background: rgba(79,70,229,0.35); }
+
+    .history-title {
       font-size: 13px;
-      color: #b0b0c8;
+      font-weight: 500;
+      color: #d0d0e8;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      transition: background 0.15s, color 0.15s;
     }
-    .history-item:hover { background: rgba(255,255,255,0.07); color: #e0e0f0; }
-    .history-item.active { background: rgba(79,70,229,0.35); color: #fff; font-weight: 500; }
+    .history-item.active .history-title { color: #fff; }
+
+    .history-summary {
+      font-size: 11.5px;
+      color: #6b6b90;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .history-item.active .history-summary { color: #a0a0c0; }
 
     /* ── Main ── */
     #main {
@@ -131,6 +147,14 @@
       padding: 0 4px;
     }
 
+    /* ── Bubble row (bubble + edit btn side by side) ── */
+    .bubble-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+    }
+    .message.user .bubble-row { flex-direction: row-reverse; }
+
     .bubble {
       padding: 12px 16px;
       border-radius: 18px;
@@ -150,6 +174,58 @@
       border-bottom-left-radius: 5px;
       box-shadow: 0 1px 4px rgba(0,0,0,0.08);
     }
+
+    /* ── Edit button ── */
+    .edit-btn {
+      flex-shrink: 0;
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-size: 13px;
+      padding: 4px;
+      border-radius: 6px;
+      color: #9ca3af;
+      opacity: 0;
+      transition: opacity 0.15s, background 0.15s;
+      line-height: 1;
+    }
+    .message.user:hover .edit-btn { opacity: 1; }
+    .edit-btn:hover { background: rgba(0,0,0,0.06); color: #4f46e5; }
+
+    /* ── Edit mode ── */
+    .edit-textarea {
+      width: 100%;
+      min-width: 240px;
+      padding: 10px 14px;
+      border: 1.5px solid #4f46e5;
+      border-radius: 14px;
+      font-size: 14.5px;
+      font-family: inherit;
+      line-height: 1.65;
+      resize: none;
+      outline: none;
+      background: #fff;
+      color: #1a1a2e;
+    }
+
+    .edit-actions {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
+      margin-top: 6px;
+    }
+    .edit-actions button {
+      border: none;
+      border-radius: 8px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .save-btn { background: #4f46e5; color: #fff; }
+    .save-btn:hover { background: #4338ca; }
+    .cancel-btn { background: #e5e7eb; color: #374151; }
+    .cancel-btn:hover { background: #d1d5db; }
 
     /* ── Thinking animation ── */
     .thinking .bubble {
@@ -256,15 +332,33 @@
       sendBtn.disabled = isWaiting || !inputEl.value.trim() || !currentChatId;
     }
 
+    function chatSummary(chat) {
+      const msgs = chat.messages;
+      if (msgs.length === 0) return 'No messages yet';
+      // Show last assistant reply, or last user message if no reply yet
+      const last = [...msgs].reverse().find(m => m.role === 'assistant') || msgs[msgs.length - 1];
+      const preview = last.content.replace(/\s+/g, ' ').trim();
+      return preview.length > 60 ? preview.slice(0, 60) + '…' : preview;
+    }
+
     /* ── Sidebar ── */
     function renderSidebar() {
       historyEl.innerHTML = '';
       chats.forEach(chat => {
         const el = document.createElement('div');
         el.className = 'history-item' + (chat.id === currentChatId ? ' active' : '');
-        el.textContent = chat.title;
-        el.title = chat.title;
         el.onclick = () => switchChat(chat.id);
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'history-title';
+        titleEl.textContent = chat.title;
+
+        const summaryEl = document.createElement('div');
+        summaryEl.className = 'history-summary';
+        summaryEl.textContent = chatSummary(chat);
+
+        el.appendChild(titleEl);
+        el.appendChild(summaryEl);
         historyEl.appendChild(el);
       });
     }
@@ -303,11 +397,11 @@
         return;
       }
 
-      chat.messages.forEach(msg => appendBubble(msg.role, msg.content));
+      chat.messages.forEach((msg, idx) => appendBubble(msg.role, msg.content, idx));
       scrollToBottom();
     }
 
-    function appendBubble(role, content) {
+    function appendBubble(role, content, msgIndex) {
       const wrapper = document.createElement('div');
       wrapper.className = `message ${role}`;
 
@@ -315,68 +409,93 @@
       label.className = 'role-label';
       label.textContent = role === 'user' ? 'You' : 'Assistant';
 
+      const bubbleRow = document.createElement('div');
+      bubbleRow.className = 'bubble-row';
+
       const bubble = document.createElement('div');
       bubble.className = 'bubble';
       bubble.textContent = content;
 
+      bubbleRow.appendChild(bubble);
+
+      if (role === 'user' && msgIndex !== undefined) {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'edit-btn';
+        editBtn.title = 'Edit message';
+        editBtn.textContent = '✏️';
+        editBtn.onclick = () => startEdit(wrapper, msgIndex);
+        bubbleRow.appendChild(editBtn);
+      }
+
       wrapper.appendChild(label);
-      wrapper.appendChild(bubble);
+      wrapper.appendChild(bubbleRow);
       messagesEl.appendChild(wrapper);
       return wrapper;
     }
 
-    function showThinking() {
-      const wrapper = document.createElement('div');
-      wrapper.className = 'message assistant thinking';
-      wrapper.id = 'thinking-indicator';
+    /* ── Edit mode ── */
+    function startEdit(wrapper, msgIndex) {
+      if (isWaiting) return;
+      const chat = getCurrentChat();
+      const msg = chat.messages[msgIndex];
 
-      const label = document.createElement('div');
-      label.className = 'role-label';
-      label.textContent = 'Assistant';
+      const bubbleRow = wrapper.querySelector('.bubble-row');
+      bubbleRow.innerHTML = '';   // clear bubble + edit btn
 
-      const bubble = document.createElement('div');
-      bubble.className = 'bubble';
-      bubble.innerHTML = '<div class="dot"></div><div class="dot"></div><div class="dot"></div>';
+      const textarea = document.createElement('textarea');
+      textarea.className = 'edit-textarea';
+      textarea.value = msg.content;
+      textarea.rows = Math.max(2, msg.content.split('\n').length);
 
-      wrapper.appendChild(label);
-      wrapper.appendChild(bubble);
-      messagesEl.appendChild(wrapper);
-      scrollToBottom();
+      const actions = document.createElement('div');
+      actions.className = 'edit-actions';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'cancel-btn';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.onclick = () => renderMessages();
+
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'save-btn';
+      saveBtn.textContent = 'Save & Resend';
+      saveBtn.onclick = async () => {
+        const newText = textarea.value.trim();
+        if (!newText) return;
+        // Truncate conversation from this message onward and resend
+        chat.messages = chat.messages.slice(0, msgIndex);
+        await submitMessage(newText);
+      };
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(saveBtn);
+
+      const editWrap = document.createElement('div');
+      editWrap.style.width = '100%';
+      editWrap.appendChild(textarea);
+      editWrap.appendChild(actions);
+
+      bubbleRow.appendChild(editWrap);
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }
 
-    function hideThinking() {
-      const el = document.getElementById('thinking-indicator');
-      if (el) el.remove();
-    }
-
-    function scrollToBottom() {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    }
-
-    /* ── Send message ── */
-    async function sendMessage() {
-      const text = inputEl.value.trim();
-      if (!text || !currentChatId || isWaiting) return;
-
+    /* ── Core send logic (shared by sendMessage and edit resend) ── */
+    async function submitMessage(text) {
       const chat = getCurrentChat();
 
-      // Set chat title from first message
       if (chat.messages.length === 0) {
         chat.title = text.length > 38 ? text.slice(0, 38) + '…' : text;
-        renderSidebar();
       }
 
       chat.messages.push({ role: 'user', content: text });
-      inputEl.value = '';
-      inputEl.style.height = 'auto';
       isWaiting = true;
       updateSendBtn();
 
-      // Remove empty state if present
+      renderMessages();
+      // Remove empty state if it sneaked in
       const empty = document.getElementById('empty-state');
       if (empty) empty.remove();
 
-      appendBubble('user', text);
       showThinking();
       scrollToBottom();
 
@@ -404,9 +523,56 @@
       }
 
       isWaiting = false;
+      renderSidebar();   // update summary in sidebar
       scrollToBottom();
       updateSendBtn();
       inputEl.focus();
+    }
+
+    /* ── Send message from input box ── */
+    async function sendMessage() {
+      const text = inputEl.value.trim();
+      if (!text || !currentChatId || isWaiting) return;
+
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.remove();
+
+      await submitMessage(text);
+    }
+
+    function showThinking() {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'message assistant thinking';
+      wrapper.id = 'thinking-indicator';
+
+      const label = document.createElement('div');
+      label.className = 'role-label';
+      label.textContent = 'Assistant';
+
+      const bubbleRow = document.createElement('div');
+      bubbleRow.className = 'bubble-row';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      bubble.innerHTML = '<div class="dot"></div><div class="dot"></div><div class="dot"></div>';
+
+      bubbleRow.appendChild(bubble);
+      wrapper.appendChild(label);
+      wrapper.appendChild(bubbleRow);
+      messagesEl.appendChild(wrapper);
+      scrollToBottom();
+    }
+
+    function hideThinking() {
+      const el = document.getElementById('thinking-indicator');
+      if (el) el.remove();
+    }
+
+    function scrollToBottom() {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
     /* ── Event listeners ── */
