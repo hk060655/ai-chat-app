@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f6">
+  <meta name="description" content="录一段中文，用家人的声音陪孩子逐页读英文绘本。">
+  <title>一起读 · 英文绘本</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6.5C9 4.2 5.7 4 3 4.8v13c3-.7 6-.4 9 1.7 3-2.1 6-2.4 9-1.7v-13c-2.7-.8-6-.6-9 1.7Zm0 0v13"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11v1a6.5 6.5 0 0 0 13 0v-1M12 18.5V22m-3 0h6"/></symbol>
+    <symbol id="waves" viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-15v12m4-8v4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5V18.5L18.5 12Z" fill="currentColor" stroke-linejoin="round"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M9 5.5v13m6-13v13" stroke-width="3"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m14.5 6.5-5.5 5.5 5.5 5.5"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="shell masthead">
+      <a class="wordmark" href="/" id="home-link" aria-label="一起读，返回书架">
+        <span class="logo"><svg class="icon"><use href="#book"></use></svg></span>
+        一起读
+      </a>
+      <button class="button voice-nav" id="voice-nav" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="voice-nav-label">家人声音</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="shelf-view">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">用家人的声音<br>读英文绘本</h1>
+          <p id="hero-note">长辈录一段中文，孩子就能听英文绘本。</p>
+          <button class="button primary hero-action" id="hero-record" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="hero-action-label">录家人声音</span>
+          </button>
+        </div>
+        <img class="hero-art" src="/art/hero.webp" alt="奶奶和孩子坐在窗边，一起看一本打开的绘本。" width="1050" height="700" fetchpriority="high">
+      </section>
+
+      <section class="shelf" aria-labelledby="shelf-title">
+        <div class="section-heading">
+          <h2 id="shelf-title">选一本绘本</h2>
+          <p id="shelf-note">点开一本，就能试听英文朗读。</p>
+        </div>
+        <div class="shelf-grid" id="books"></div>
+        <p id="shelf-error" class="notice" role="alert" hidden>绘本加载失败，请刷新网页再试。</p>
+      </section>
+    </div>
+
+    <section class="reader" id="reader" aria-labelledby="reader-title" hidden>
+      <div class="reader-heading">
+        <button class="button bare back-button" type="button" id="back-to-shelf">
+          <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>书架
+        </button>
+        <h1 id="reader-title" tabindex="-1" lang="en"></h1>
+        <span class="page-count" id="page-count" aria-live="polite"></span>
+      </div>
+      <div class="sheet">
+        <img class="page-art" id="page-art" alt="">
+        <div class="page-copy">
+          <p class="english" id="page-text" lang="en"></p>
+          <div class="playback">
+            <button class="button primary play-button" id="play-page" type="button">
+              <svg class="icon" aria-hidden="true"><use id="play-icon" href="#play"></use></svg><span id="play-label">播放本页</span>
+            </button>
+            <button class="button voice-choice" id="voice-choice" aria-haspopup="dialog" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#waves"></use></svg><span id="voice-choice-label">示例朗读</span>
+            </button>
+          </div>
+          <p class="reader-message" id="play-status" role="status" hidden></p>
+        </div>
+      </div>
+      <nav class="page-controls" aria-label="绘本翻页">
+        <button class="button outline page-button" id="previous-page" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>上一页
+        </button>
+        <div class="page-dots" id="page-dots" aria-label="跳到指定页"></div>
+        <button class="button outline page-button" id="next-page" type="button">
+          <span id="next-label">下一页</span><svg class="icon" aria-hidden="true"><use href="#right"></use></svg>
+        </button>
+      </nav>
+    </section>
+  </main>
+
+  <dialog id="voice-dialog" aria-labelledby="voice-title">
+    <div class="dialog-content">
+      <div class="dialog-header">
+        <span class="dialog-symbol"><svg class="icon" aria-hidden="true"><use href="#mic"></use></svg></span>
+        <button class="button close-button" id="close-voice" type="button" aria-label="关闭录音设置">
+          <svg class="icon" aria-hidden="true"><use href="#close"></use></svg>
+        </button>
+      </div>
+      <h2 id="voice-title">录一段家人的声音</h2>
+      <div id="saved-voice" class="saved-voice" hidden>
+        <div>
+          <strong id="saved-label"></strong>
+          <p id="saved-voice-purpose">可用于这两本绘本的 AI 朗读。</p>
+        </div>
+        <button class="button bare" id="remove-voice" type="button">删除</button>
+      </div>
+      <p class="dialog-intro">请长辈本人找个安静的地方，慢慢念下面这段中文。</p>
+      <blockquote id="sample-text">你好呀，今天我们一起读一本书。你看，窗外有风，树叶轻轻地摇。等我把书翻开，我们就出发吧。</blockquote>
+      <div class="recorder-actions">
+        <button class="button primary record-button" id="start-record" type="button">
+          <svg class="icon" aria-hidden="true"><use id="record-icon" href="#mic"></use></svg><span id="record-label">开始录音</span>
+        </button>
+        <label class="button outline upload-button" for="audio-file">
+          <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>导入录音
+          <input type="file" id="audio-file" accept="audio/*,.m4a,.wav,.mp3,.ogg,.webm">
+        </label>
+      </div>
+      <p class="record-hint" id="record-status" role="status">建议录 6–20 秒。</p>
+      <div class="recording-setup" id="recording-setup" hidden>
+        <p>首次使用时，请在手机上安装并信任 Mac 提供的「一起读本地录音」证书。</p>
+        <a class="button outline" id="secure-recording-link">打开网页录音</a>
+      </div>
+      <audio id="sample-player" controls aria-label="试听中文录音" hidden></audio>
+      <label class="field" id="transcript-field" hidden>
+        <span>这段录音里说了什么？</span>
+        <textarea id="transcript" rows="2" maxlength="150" placeholder="输入录音里实际说的中文"></textarea>
+      </label>
+      <label class="field">
+        <span>怎么称呼这位家人？</span>
+        <select id="voice-role">
+          <option>奶奶</option><option>爷爷</option><option>外婆</option><option>外公</option><option>家人</option>
+        </select>
+      </label>
+      <label class="consent">
+        <input type="checkbox" id="consent">
+        <span id="voice-consent-text">我是录音本人，我同意用这段声音生成绘本朗读。</span>
+      </label>
+      <p class="privacy-note" id="voice-privacy-note">原始录音保存在当前浏览器。生成朗读时，录音发到运行这套原型的电脑处理。</p>
+      <button class="button primary save-button" id="save-voice" type="button" disabled>保存声音</button>
+      <button class="button bare demo-button" id="use-demo" type="button" hidden>切换到示例朗读</button>
+    </div>
+  </dialog>
+  <audio id="story-player" preload="none" hidden></audio>
+  <div class="toast" role="status" id="toast" hidden></div>
+</body>
+</html>

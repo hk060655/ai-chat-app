@@ -1,0 +1,316 @@
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { networkInterfaces } from "node:os";
+import { extname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+const webRoot = join(root, "public");
+const modelDirectory = join(root, ".runtime", "model");
+const python = process.env.VOICE_PYTHON ?? join(root, ".venv", "bin", "python");
+const books = new Map(JSON.parse(readFileSync(join(webRoot, "books.json"), "utf8")).map((book) => [book.id, book]));
+const host = process.env.HOST ?? "127.0.0.1";
+const port = Number(process.env.PORT ?? 4173);
+const recordingPreview = process.env.APP_MODE === "recording-preview";
+const shared = process.env.SHARE_PREVIEW === "1" || !["127.0.0.1", "localhost", "::1"].includes(host);
+const accessKey = shared && !recordingPreview
+  ? (process.env.PREVIEW_KEY ?? randomBytes(24).toString("base64url"))
+  : null;
+const fileTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webp": "image/webp",
+  ".wav": "audio/wav"
+};
+const pageHeaders = {
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
+  "Content-Security-Policy": "default-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+};
+
+function isLocal(request) {
+  return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress)
+    && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.host ?? "")
+    && !request.headers["x-forwarded-for"]
+    && !request.headers["cf-ray"];
+}
+
+function matchesAccessKey(input) {
+  if (typeof input !== "string" || !accessKey || input.length !== accessKey.length) return false;
+  const candidate = Buffer.from(input);
+  const expected = Buffer.from(accessKey);
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
+}
+
+function verifyAccess(request, response, url) {
+  const pathname = url.pathname;
+  const cookieName = request.socket.encrypted ? "yiqidu_secure_preview" : "yiqidu_preview";
+  if (accessKey && request.method === "GET" && matchesAccessKey(pathname.slice(8)) && pathname.startsWith("/invite/")) {
+    const secure = request.socket.encrypted || request.headers["x-forwarded-proto"] === "https";
+    response.writeHead(303, {
+      Location: url.searchParams.get("record") === "1" ? "/#record" : "/",
+      "Cache-Control": "no-store",
+      "Set-Cookie": `${cookieName}=${accessKey}; Max-Age=28800; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`
+    }).end();
+    return false;
+  }
+  if (!accessKey || isLocal(request)) return true;
+  const prefix = cookieName + "=";
+  const cookie = (request.headers.cookie ?? "").split(/;\s*/)
+    .find((entry) => entry.startsWith(prefix))?.slice(prefix.length);
+  if (matchesAccessKey(cookie)) return true;
+  sendJSON(response, 401, { error: "请使用收到的试用链接打开一起读。" });
+  return false;
+}
+
+function sendJSON(response, status, output) {
+  response.writeHead(status, { "Content-Type": fileTypes[".json"], "Cache-Control": "no-store" });
+  response.end(JSON.stringify(output));
+}
+
+async function sendAsset(request, response, path) {
+  const asset = path === "/" ? "/index.html" : path;
+  if (!/^\/(?:index\.html|styles\.css|app\.js|recording\.js|books\.json|art\/(?:hero|kite-[1-4]|moon-[1-4])\.webp|demo\/(?:kite|moon)-[1-4]\.wav)$/.test(asset)) {
+    return sendJSON(response, 404, { error: "没有找到这个页面。" });
+  }
+  let bytes;
+  try {
+    bytes = await readFile(join(webRoot, asset.slice(1)));
+  } catch {
+    return sendJSON(response, 404, { error: "没有找到这个文件。" });
+  }
+  const headers = { "Content-Type": fileTypes[extname(asset)], "Content-Length": bytes.length, "Cache-Control": "private, no-cache" };
+
+  if (asset.startsWith("/demo/")) {
+    headers["Accept-Ranges"] = "bytes";
+    const range = request.headers.range;
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      const length = bytes.length;
+      const start = Number(match?.[1] || (match?.[2] ? Math.max(0, length - Number(match[2])) : NaN));
+      const end = Math.min(length - 1, Number(match?.[1] && match[2] ? match[2] : length - 1));
+      if (!Number.isSafeInteger(start) || start > end || start >= length) {
+        response.writeHead(416, { "Content-Range": `bytes */${length}` }).end();
+        return;
+      }
+      bytes = bytes.subarray(start, end + 1);
+      headers["Content-Length"] = bytes.length;
+      headers["Content-Range"] = `bytes ${start}-${end}/${length}`;
+      response.writeHead(206, headers).end(request.method === "HEAD" ? undefined : bytes);
+      return;
+    }
+  }
+  response.writeHead(200, headers).end(request.method === "HEAD" ? undefined : bytes);
+}
+
+const maxBody = 2_100_000;
+
+async function parseBody(request) {
+  const length = Number(request.headers["content-length"]);
+  if (length > maxBody) return null;
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > maxBody) return null;
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function validSample(encoded) {
+  if (typeof encoded !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return false;
+  const wav = Buffer.from(encoded, "base64");
+  return wav.length >= 192044 && wav.length <= 1464044 && wav.length % 2 === 0
+    && wav.toString("ascii", 0, 4) === "RIFF"
+    && wav.readUInt32LE(4) === wav.length - 8
+    && wav.toString("ascii", 8, 16) === "WAVEfmt "
+    && wav.readUInt32LE(16) === 16
+    && wav.readUInt16LE(20) === 1
+    && wav.readUInt16LE(22) === 1
+    && wav.readUInt32LE(24) === 24000
+    && wav.readUInt16LE(34) === 16
+    && wav.toString("ascii", 36, 40) === "data"
+    && wav.readUInt32LE(40) === wav.length - 44;
+}
+
+let voiceState = recordingPreview ? "recording-preview" : "unavailable";
+let worker;
+const pendingTasks = new Map();
+
+function finishTask(id, error, wav) {
+  const task = pendingTasks.get(id);
+  if (!task) return;
+  pendingTasks.delete(id);
+  clearTimeout(task.timer);
+  if (error) task.reject(error);
+  else task.resolve(wav);
+}
+
+function startVoiceEngine() {
+  if (!existsSync(python) || !existsSync(join(modelDirectory, "config.json"))) {
+    console.log("Voice model is not installed. Demo narration remains available.");
+    return;
+  }
+  voiceState = "starting";
+  worker = spawn(python, ["-u", join(root, "voice_worker.py"), modelDirectory], {
+    env: { ...process.env, HF_HUB_OFFLINE: "1", HF_HUB_DISABLE_IMPLICIT_TOKEN: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1" },
+    stdio: ["pipe", "pipe", "inherit"]
+  });
+  function unavailable() {
+    voiceState = "unavailable";
+    for (const id of pendingTasks.keys()) finishTask(id, new Error("语音引擎暂时无法使用。"));
+  }
+  worker.on("error", unavailable);
+  worker.on("exit", unavailable);
+  worker.stdin.on("error", unavailable);
+  createInterface({ input: worker.stdout }).on("line", (line) => {
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message.ready) {
+      voiceState = "ready";
+      console.log("Local Chinese-to-English voice engine is ready.");
+      return;
+    }
+    if (message.error) {
+      finishTask(message.id, new Error("这段录音暂时无法生成朗读，请核对录音内容，或重新录一段。"));
+      return;
+    }
+    if (typeof message.wav === "string") finishTask(message.id, null, Buffer.from(message.wav, "base64"));
+  });
+}
+
+function synthesize(payload) {
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finishTask(id, new Error("生成超过等待时间，请稍后再试。")), 105000);
+    pendingTasks.set(id, { resolve, reject, timer });
+    worker.stdin.write(JSON.stringify({ ...payload, id }) + "\n", (error) => {
+      if (error) finishTask(id, new Error("语音引擎暂时无法使用。"));
+    });
+  });
+}
+
+async function narrate(request, response) {
+  if (voiceState !== "ready") {
+    const error = voiceState === "starting"
+      ? "语音引擎正在启动，请稍等再试。"
+      : "语音引擎尚未就绪。你可以在声音设置里切换到示例朗读。";
+    return sendJSON(response, 503, { error });
+  }
+  if (!request.headers["content-type"]?.startsWith("application/json")) {
+    return sendJSON(response, 415, { error: "录音格式无效，请重新录音。" });
+  }
+  if (pendingTasks.size >= 3) {
+    return sendJSON(response, 429, { error: "还有绘本正在生成，请稍等再试。" });
+  }
+  const body = await parseBody(request);
+  const book = books.get(body?.book);
+  const page = Number.isInteger(body?.page) ? book?.pages[body.page] : null;
+  const transcript = typeof body?.transcript === "string" ? body.transcript.trim() : "";
+  if (!page || body?.consent !== true || transcript.length < 4 || transcript.length > 150
+      || !/\p{Script=Han}/u.test(transcript) || !validSample(body.sample)) {
+    return sendJSON(response, 400, { error: "请确认录音、中文原文和本人同意后再试。" });
+  }
+  if (pendingTasks.size >= 3) {
+    return sendJSON(response, 429, { error: "还有绘本正在生成，请稍等再试。" });
+  }
+
+  try {
+    const audio = await synthesize({ text: page.text, transcript, sample: body.sample });
+    response.writeHead(200, {
+      "Content-Type": "audio/wav",
+      "Content-Length": audio.length,
+      "Cache-Control": "no-store"
+    }).end(audio);
+  } catch (error) {
+    sendJSON(response, 503, { error: error.message });
+  }
+}
+
+let recordingUrl = null;
+
+async function handleRequest(request, response) {
+  for (const [name, value] of Object.entries(pageHeaders)) response.setHeader(name, value);
+  try {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const path = url.pathname;
+    if (!verifyAccess(request, response, url)) return;
+    if (path === "/api/status" && request.method === "GET") {
+      return sendJSON(response, 200, { voice: voiceState, recordingUrl });
+    }
+    if (path === "/api/narrate" && request.method === "POST" && !recordingPreview) {
+      return await narrate(request, response);
+    }
+    if (request.method === "GET" || request.method === "HEAD") return await sendAsset(request, response, path);
+    return sendJSON(response, 405, { error: "这个操作暂不可用。" });
+  } catch {
+    if (!response.headersSent) sendJSON(response, 500, { error: "网页暂时无法完成这个操作。" });
+    else response.end();
+  }
+}
+
+const site = createServer(handleRequest);
+
+function startLocalRecordingServer() {
+  const directory = join(root, ".runtime", "local-https");
+  const config = join(directory, "config.json");
+  if (!accessKey || !existsSync(config)) return null;
+  try {
+    const { address, port: securePort } = JSON.parse(readFileSync(config, "utf8"));
+    const https = createHttpsServer({
+      key: readFileSync(join(directory, "server-key.pem")),
+      cert: readFileSync(join(directory, "server.pem"))
+    }, handleRequest);
+    https.on("error", (error) => console.error("Local HTTPS could not start:", error.message));
+    https.listen(securePort, address, () => {
+      const origin = "https://" + address + ":" + https.address().port;
+      recordingUrl = origin + "/invite/" + accessKey + "?record=1";
+      console.log("同一 Wi-Fi 网页录音  " + recordingUrl);
+    });
+    return https;
+  } catch (error) {
+    console.error("Local HTTPS configuration could not be loaded:", error.message);
+    return null;
+  }
+}
+
+const secureSite = startLocalRecordingServer();
+
+site.listen(port, host, () => {
+  const localPort = site.address().port;
+  console.log(`一起读  http://localhost:${localPort}`);
+  if (accessKey && !["127.0.0.1", "localhost", "::1"].includes(host)) {
+    for (const info of Object.values(networkInterfaces()).flat()) {
+      if (info.family === "IPv4" && !info.internal && !info.address.startsWith("169.254.")) {
+        console.log(`同一 Wi-Fi 试用  http://${info.address}:${localPort}/invite/${accessKey}`);
+      }
+    }
+  }
+  if (accessKey && process.env.SHARE_PREVIEW === "1" && !process.env.PREVIEW_KEY) {
+    console.log(`试用链接路径  /invite/${accessKey}`);
+  }
+  if (!recordingPreview) startVoiceEngine();
+});
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    worker?.kill();
+    const servers = secureSite ? [site, secureSite] : [site];
+    Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))))
+      .then(() => process.exit(0));
+  });
+}

@@ -1,0 +1,48 @@
+[
+  {
+    "id": "kite",
+    "title": "A Kite for Bao",
+    "subtitle": "小熊的红风筝",
+    "pages": [
+      {
+        "text": "Grandma brought Bao a red kite. “Let’s take it up the hill,” she said.",
+        "alt": "小熊抱着一只红风筝，奶奶站在他身旁。"
+      },
+      {
+        "text": "Bao held the string and ran. The kite flopped into the grass.",
+        "alt": "红风筝落在草丛里，小熊低头看着它。"
+      },
+      {
+        "text": "“Wait for the wind,” said Grandma. The grass bent, and Bao ran again.",
+        "alt": "风吹弯了草叶，奶奶抬起手，小熊拿着风筝线跑起来。"
+      },
+      {
+        "text": "Up went the red kite. Bao and Grandma watched it dance in the sky.",
+        "alt": "小熊和奶奶仰起头，看着红风筝飞上蓝天。"
+      }
+    ]
+  },
+  {
+    "id": "moon",
+    "title": "The Moonlight Seed",
+    "subtitle": "月光下的种子",
+    "pages": [
+      {
+        "text": "One evening, Momo found a tiny seed shining in the garden.",
+        "alt": "月牙下面，小兔在花园里发现一粒闪光的种子。"
+      },
+      {
+        "text": "Momo tucked the seed into a pot and gave it a little drink.",
+        "alt": "小兔把种子种进花盆，拿起绿色水壶浇水。"
+      },
+      {
+        "text": "While Momo slept, a little green shoot peeked out of the soil.",
+        "alt": "小兔睡着了，窗边花盆里的嫩芽冒出了泥土。"
+      },
+      {
+        "text": "At sunrise, Momo opened her eyes. A white flower had opened, too.",
+        "alt": "天亮了，小兔惊喜地看着窗边一朵盛开的白花。"
+      }
+    ]
+  }
+]
