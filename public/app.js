@@ -30,7 +30,8 @@ let draftUrl = null;
 
 const coverPath = (book, index) => `/art/${book.id}-${index + 1}.webp`;
 const isRecordingPreview = () => engineState === "recording-preview";
-const selectedVoice = () => preferFamily && !isRecordingPreview() ? familyVoice : null;
+const selectedVoice = () => preferFamily && (engineState === "ready" || engineState === "starting")
+  ? familyVoice : null;
 
 function setToast(message) {
   const toast = byId("toast");
@@ -92,8 +93,8 @@ function applyVoice() {
       ? `${familyVoice.role}的声音已保存在这个浏览器。可以选一本绘本试听。`
       : "用手机录一段中文，也可以试听两本英文绘本。";
   }
-  if (voice && engineState === "unavailable") {
-    setPlayStatus("声音已保存。语音引擎尚未就绪，可点声音设置切换到示例朗读。");
+  if (familyVoice && preferFamily && engineState === "unavailable") {
+    setPlayStatus("声音已保存。语音引擎暂时无法使用，当前播放示例朗读。");
   }
 }
 
